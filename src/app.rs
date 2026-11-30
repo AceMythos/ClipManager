@@ -435,15 +435,16 @@ impl cosmic::Application for AppModel {
                     Task::none()
                 };
 
-                return Task::batch(vec![
-                    self.schedule_save_debounced(),
-                    if self.send_notifications {
-                        notify_task("Copied to clipboard", &entry_preview(&self.current), "edit-paste-symbolic")
-                    } else {
-                        None
-                    }
-                    claim_clipboard,
-                ]);
+                let mut tasks = vec![self.schedule_save_debounced()];
+                if self.send_notifications {
+                    tasks.push(notify_task(
+                        "Copied to clipboard",
+                        &entry_preview(&self.current),
+                        "edit-paste-symbolic",
+                    ));
+                }
+                tasks.push(claim_clipboard);
+                return Task::batch(tasks);
             }
             Message::ActivateEntry(i) => {
                 if let Some(entry) = self.history.get(i) {
@@ -460,23 +461,29 @@ impl cosmic::Application for AppModel {
             }
             Message::TogglePin(i) => {
                 if let Some(entry) = self.history.get(i) {
-                    self.selected = None;
-                    if self.send_notifications {
-                        let new_pinned = !entry.pinned;
+                    let new_pinned = !entry.pinned;
+
+                    let notification_task = if self.send_notifications {
                         let (summary, icon) = if new_pinned {
                             ("Pinned to clipboard", "cpin-filled-symbolic")
                         } else {
                             ("Unpinned from clipboard", "cpin-outline-symbolic")
                         };
                         let body = entry_preview(&entry.text);
-                        if let Some(entry) = self.history.get_mut(i) {
-                            entry.pinned = new_pinned;
-                        }
-                        return Task::batch(vec![
-                            self.schedule_save(),
-                            notify_task(summary, &body, icon),
-                        ]);
+                        Some(notify_task(summary, &body, icon))
+                    } else {
+                        None
+                    };
+
+                    if let Some(entry) = self.history.get_mut(i) {
+                        entry.pinned = new_pinned;
                     }
+                    self.selected = None;
+
+                    let mut tasks = vec![self.schedule_save()];
+                    tasks.extend(notification_task);
+
+                    return Task::batch(tasks);
                 }
                 return self.schedule_save();
             }
