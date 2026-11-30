@@ -29,6 +29,8 @@ fn config_file() -> PathBuf {
 pub struct Config {
     #[serde(default)]
     pub panel_display: PanelDisplay,
+    #[serde(default)]
+    pub send_notifications: bool,
 }
 
 #[derive(Serialize, Deserialize)]

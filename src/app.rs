@@ -125,6 +125,7 @@ pub struct AppModel {
     current: String,
     search: String,
     private_mode: bool,
+    send_notifications: bool,
     confirm_clear: bool,
     panel_display: PanelDisplay,
     settings_open: bool,
@@ -154,6 +155,7 @@ pub enum Message {
     HistoryLoaded(Vec<HistoryEntry>),
     ConfigLoaded(crate::storage::Config),
     SetPanelDisplay(PanelDisplay),
+    SetSendNotifications(bool),
     SaveHistory(u64, Vec<HistoryEntry>),
     PruneTimer,
 }
@@ -435,7 +437,11 @@ impl cosmic::Application for AppModel {
 
                 return Task::batch(vec![
                     self.schedule_save_debounced(),
-                    notify_task("Copied to clipboard", &entry_preview(&self.current), "edit-paste-symbolic"),
+                    if self.send_notifications {
+                        notify_task("Copied to clipboard", &entry_preview(&self.current), "edit-paste-symbolic")
+                    } else {
+                        None
+                    }
                     claim_clipboard,
                 ]);
             }
@@ -454,21 +460,23 @@ impl cosmic::Application for AppModel {
             }
             Message::TogglePin(i) => {
                 if let Some(entry) = self.history.get(i) {
-                    let new_pinned = !entry.pinned;
-                    let (summary, icon) = if new_pinned {
-                        ("Pinned to clipboard", "cpin-filled-symbolic")
-                    } else {
-                        ("Unpinned from clipboard", "cpin-outline-symbolic")
-                    };
-                    let body = entry_preview(&entry.text);
-                    if let Some(entry) = self.history.get_mut(i) {
-                        entry.pinned = new_pinned;
-                    }
                     self.selected = None;
-                    return Task::batch(vec![
-                        self.schedule_save(),
-                        notify_task(summary, &body, icon),
-                    ]);
+                    if self.send_notifications {
+                        let new_pinned = !entry.pinned;
+                        let (summary, icon) = if new_pinned {
+                            ("Pinned to clipboard", "cpin-filled-symbolic")
+                        } else {
+                            ("Unpinned from clipboard", "cpin-outline-symbolic")
+                        };
+                        let body = entry_preview(&entry.text);
+                        if let Some(entry) = self.history.get_mut(i) {
+                            entry.pinned = new_pinned;
+                        }
+                        return Task::batch(vec![
+                            self.schedule_save(),
+                            notify_task(summary, &body, icon),
+                        ]);
+                    }
                 }
                 return self.schedule_save();
             }
@@ -517,6 +525,9 @@ impl cosmic::Application for AppModel {
             Message::ToggleSettings => {
                 self.settings_open = !self.settings_open;
                 self.confirm_clear = false;
+            }
+            Message::SetSendNotifications(on) => {
+                self.send_notifications = on;
             }
             Message::Escape => {
                 if self.popup.is_none() {
@@ -610,6 +621,7 @@ impl cosmic::Application for AppModel {
                 self.panel_display = display;
                 let config = crate::storage::Config {
                     panel_display: display,
+                    send_notifications: self.send_notifications,
                 };
                 return Task::perform(
                     async move { crate::storage::save_config(config).await },
@@ -893,8 +905,20 @@ impl AppModel {
             }),
         );
 
-        let hint = widget::container(
+        let panel_hint = widget::container(
             widget::text::caption("The panel icon opens this popup in both modes.").size(12),
+        )
+        .padding([0, 12]);
+
+        let notif_toggle = widget::settings::item(
+            "Show notifications",
+            widget::toggler(self.send_notifications).on_toggle(|on| {
+                Message::SetSendNotifications(on)
+            }),
+        );
+
+        let notif_hint = widget::container(
+            widget::text::caption("Show a notification with the copied text.").size(12),
         )
         .padding([0, 12]);
 
@@ -902,7 +926,9 @@ impl AppModel {
             back.into(),
             widget::Space::new().height(Length::Fixed(8.0)).into(),
             panel_toggle.into(),
-            hint.into(),
+            panel_hint.into(),
+            notif_toggle.into(),
+            notif_hint.into(),
         ]);
 
         self.core
