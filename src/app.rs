@@ -175,7 +175,11 @@ impl cosmic::Application for AppModel {
     }
 
     fn init(core: Core, _flags: Self::Flags) -> (Self, Task<cosmic::Action<Self::Message>>) {
-        let app = Self { core, ..Default::default() };
+        let app = Self {
+            core,
+            send_notifications: true,
+            ..Default::default()
+        };
         let task = Task::batch(vec![
             Task::perform(async { crate::storage::load_history().await }, |entries| {
                 cosmic::Action::from(Message::HistoryLoaded(entries))
@@ -535,6 +539,14 @@ impl cosmic::Application for AppModel {
             }
             Message::SetSendNotifications(on) => {
                 self.send_notifications = on;
+                let config = crate::storage::Config {
+                    panel_display: self.panel_display,
+                    send_notifications: on,
+                };
+                return Task::perform(
+                    async move { crate::storage::save_config(config).await },
+                    |_| cosmic::Action::None,
+                );
             }
             Message::Escape => {
                 if self.popup.is_none() {
@@ -623,6 +635,7 @@ impl cosmic::Application for AppModel {
             }
             Message::ConfigLoaded(config) => {
                 self.panel_display = config.panel_display;
+                self.send_notifications = config.send_notifications;
             }
             Message::SetPanelDisplay(display) => {
                 self.panel_display = display;
