@@ -24,11 +24,26 @@ fn config_file() -> PathBuf {
     data_dir().join("config.json")
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// User preferences, persisted separately from the clipboard history.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Config {
     #[serde(default)]
     pub panel_display: PanelDisplay,
+    #[serde(default = "default_true")]
+    pub send_notifications: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            panel_display: PanelDisplay::default(),
+            send_notifications: true,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]

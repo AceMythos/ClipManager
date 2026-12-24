@@ -125,6 +125,7 @@ pub struct AppModel {
     current: String,
     search: String,
     private_mode: bool,
+    send_notifications: bool,
     confirm_clear: bool,
     panel_display: PanelDisplay,
     settings_open: bool,
@@ -154,6 +155,7 @@ pub enum Message {
     HistoryLoaded(Vec<HistoryEntry>),
     ConfigLoaded(crate::storage::Config),
     SetPanelDisplay(PanelDisplay),
+    SetSendNotifications(bool),
     SaveHistory(u64, Vec<HistoryEntry>),
     PruneTimer,
 }
@@ -173,7 +175,11 @@ impl cosmic::Application for AppModel {
     }
 
     fn init(core: Core, _flags: Self::Flags) -> (Self, Task<cosmic::Action<Self::Message>>) {
-        let app = Self { core, ..Default::default() };
+        let app = Self {
+            core,
+            send_notifications: true,
+            ..Default::default()
+        };
         let task = Task::batch(vec![
             Task::perform(async { crate::storage::load_history().await }, |entries| {
                 cosmic::Action::from(Message::HistoryLoaded(entries))
@@ -433,11 +439,16 @@ impl cosmic::Application for AppModel {
                     Task::none()
                 };
 
-                return Task::batch(vec![
-                    self.schedule_save_debounced(),
-                    notify_task("Copied to clipboard", &entry_preview(&self.current), "edit-paste-symbolic"),
-                    claim_clipboard,
-                ]);
+                let mut tasks = vec![self.schedule_save_debounced()];
+                if self.send_notifications {
+                    tasks.push(notify_task(
+                        "Copied to clipboard",
+                        &entry_preview(&self.current),
+                        "edit-paste-symbolic",
+                    ));
+                }
+                tasks.push(claim_clipboard);
+                return Task::batch(tasks);
             }
             Message::ActivateEntry(i) => {
                 if let Some(entry) = self.history.get(i) {
@@ -455,20 +466,28 @@ impl cosmic::Application for AppModel {
             Message::TogglePin(i) => {
                 if let Some(entry) = self.history.get(i) {
                     let new_pinned = !entry.pinned;
-                    let (summary, icon) = if new_pinned {
-                        ("Pinned to clipboard", "cpin-filled-symbolic")
+
+                    let notification_task = if self.send_notifications {
+                        let (summary, icon) = if new_pinned {
+                            ("Pinned to clipboard", "cpin-filled-symbolic")
+                        } else {
+                            ("Unpinned from clipboard", "cpin-outline-symbolic")
+                        };
+                        let body = entry_preview(&entry.text);
+                        Some(notify_task(summary, &body, icon))
                     } else {
-                        ("Unpinned from clipboard", "cpin-outline-symbolic")
+                        None
                     };
-                    let body = entry_preview(&entry.text);
+
                     if let Some(entry) = self.history.get_mut(i) {
                         entry.pinned = new_pinned;
                     }
                     self.selected = None;
-                    return Task::batch(vec![
-                        self.schedule_save(),
-                        notify_task(summary, &body, icon),
-                    ]);
+
+                    let mut tasks = vec![self.schedule_save()];
+                    tasks.extend(notification_task);
+
+                    return Task::batch(tasks);
                 }
                 return self.schedule_save();
             }
@@ -517,6 +536,17 @@ impl cosmic::Application for AppModel {
             Message::ToggleSettings => {
                 self.settings_open = !self.settings_open;
                 self.confirm_clear = false;
+            }
+            Message::SetSendNotifications(on) => {
+                self.send_notifications = on;
+                let config = crate::storage::Config {
+                    panel_display: self.panel_display,
+                    send_notifications: on,
+                };
+                return Task::perform(
+                    async move { crate::storage::save_config(config).await },
+                    |_| cosmic::Action::None,
+                );
             }
             Message::Escape => {
                 if self.popup.is_none() {
@@ -605,11 +635,13 @@ impl cosmic::Application for AppModel {
             }
             Message::ConfigLoaded(config) => {
                 self.panel_display = config.panel_display;
+                self.send_notifications = config.send_notifications;
             }
             Message::SetPanelDisplay(display) => {
                 self.panel_display = display;
                 let config = crate::storage::Config {
                     panel_display: display,
+                    send_notifications: self.send_notifications,
                 };
                 return Task::perform(
                     async move { crate::storage::save_config(config).await },
@@ -893,8 +925,20 @@ impl AppModel {
             }),
         );
 
-        let hint = widget::container(
+        let panel_hint = widget::container(
             widget::text::caption("The panel icon opens this popup in both modes.").size(12),
+        )
+        .padding([0, 12]);
+
+        let notif_toggle = widget::settings::item(
+            "Show notifications",
+            widget::toggler(self.send_notifications).on_toggle(|on| {
+                Message::SetSendNotifications(on)
+            }),
+        );
+
+        let notif_hint = widget::container(
+            widget::text::caption("Show a notification with the copied text.").size(12),
         )
         .padding([0, 12]);
 
@@ -902,7 +946,9 @@ impl AppModel {
             back.into(),
             widget::Space::new().height(Length::Fixed(8.0)).into(),
             panel_toggle.into(),
-            hint.into(),
+            panel_hint.into(),
+            notif_toggle.into(),
+            notif_hint.into(),
         ]);
 
         self.core
