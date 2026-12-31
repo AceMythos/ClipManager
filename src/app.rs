@@ -23,9 +23,8 @@ const SCROLL_ID: &str = "clipboard-scroll";
 const SAVE_DEBOUNCE_MS: u64 = 800;
 const PANEL_PREVIEW_CHARS: usize = 14;
 const POPUP_PREVIEW_CHARS: usize = 120;
-const POPUP_WIDTH_MIN: f32 = 360.0;
-const POPUP_WIDTH_MAX: f32 = 560.0;
-const POPUP_HEIGHT: f32 = 640.0;
+const POPUP_WIDTH: f32 = 392.0;
+const POPUP_HEIGHT: f32 = 520.0;
 const MAX_HTML_BYTES: usize = 1024 * 1024;
 
 /// Mime types we can faithfully re-offer when re-claiming clipboard ownership.
@@ -41,27 +40,33 @@ const SERVABLE_MIME_TYPES: &[&str] = &[
     "STRING",
 ];
 
-// --- Glass design tokens ---
-const RADIUS_POPUP: f32 = 24.0;
-const RADIUS_CARD: f32 = 16.0;
-const RADIUS_BTN: f32 = 16.0;
-const OPACITY_CARD: f32 = 0.78;
-const OPACITY_CARD_HOVER: f32 = 0.82;
-const OPACITY_SECTION: f32 = 0.60;
-const OPACITY_METADATA: f32 = 0.70;
-const CARD_LUM_DARKEN: f32 = 0.92;
-const CARD_LUM_HOVER: f32 = 0.96;
-const BORDER_GLASS: f32 = 0.08;
-const BORDER_GLASS_STRONG: f32 = 0.10;
-const BORDER_DIVIDER: f32 = 0.06;
+// --- Frost design tokens ---
+const RADIUS_POPUP: f32 = 21.0;
+const RADIUS_ROW: f32 = 10.0;
+const RADIUS_BTN: f32 = 8.0;
+const RADIUS_SEARCH: f32 = 11.0;
 const SPACING_OUTER: f32 = 16.0;
-const SPACING_CARDS: u16 = 12;
-const SPACING_SEARCH: f32 = 42.0;
-const ROW_HEIGHT: f32 = 72.0;
-const SECTION_HEIGHT: f32 = 46.0;
+const HEIGHT_SEARCH: f32 = 38.0;
+const ROW_HEIGHT: f32 = 46.0;
+const SECTION_HEIGHT: f32 = 34.0;
 const DIVIDER_HEIGHT: f32 = 1.0;
 /// Used until the scrollable reports its real viewport height.
-const LIST_VIEWPORT_FALLBACK: f32 = 487.0;
+const LIST_VIEWPORT_FALLBACK: f32 = 411.0;
+
+const ICON_CLIPBOARD: &[u8] = include_bytes!("../assets/icons/clipboard.svg");
+const ICON_PRIVATE: &[u8] = include_bytes!("../assets/icons/clipboard-private.svg");
+const ICON_SEARCH: &[u8] = include_bytes!("../assets/icons/search.svg");
+const ICON_PIN: &[u8] = include_bytes!("../assets/icons/pin.svg");
+const ICON_CLEAR: &[u8] = include_bytes!("../assets/icons/clear.svg");
+const ICON_CHECK: &[u8] = include_bytes!("../assets/icons/check.svg");
+const ICON_CODE: &[u8] = include_bytes!("../assets/icons/code.svg");
+const ICON_LINK: &[u8] = include_bytes!("../assets/icons/link.svg");
+const ICON_TEXT: &[u8] = include_bytes!("../assets/icons/text.svg");
+const ICON_FILE: &[u8] = include_bytes!("../assets/icons/file.svg");
+const ICON_COLOR: &[u8] = include_bytes!("../assets/icons/color.svg");
+const ICON_MAIL: &[u8] = include_bytes!("../assets/icons/mail.svg");
+const ICON_SETTINGS: &[u8] = include_bytes!("../assets/icons/settings.svg");
+const ICON_BACK: &[u8] = include_bytes!("../assets/icons/back.svg");
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HistoryEntry {
@@ -94,15 +99,14 @@ pub enum EntryKind {
 }
 
 impl EntryKind {
-    fn label(self) -> &'static str {
+    fn icon(self) -> &'static [u8] {
         match self {
-            EntryKind::Text => "Text",
-            EntryKind::Url => "Link",
-            EntryKind::Command => "Command",
-            EntryKind::Code => "Code",
-            EntryKind::File => "File",
-            EntryKind::Color => "Color",
-            EntryKind::Email => "Email",
+            EntryKind::Text => ICON_TEXT,
+            EntryKind::Url => ICON_LINK,
+            EntryKind::Command | EntryKind::Code => ICON_CODE,
+            EntryKind::File => ICON_FILE,
+            EntryKind::Color => ICON_COLOR,
+            EntryKind::Email => ICON_MAIL,
         }
     }
 }
@@ -130,6 +134,7 @@ pub struct AppModel {
     panel_display: PanelDisplay,
     settings_open: bool,
     selected: Option<usize>,
+    hovered_row: Option<usize>,
     scroll_offset: f32,
     viewport_height: Option<f32>,
     save_generation: u64,
@@ -151,6 +156,7 @@ pub enum Message {
     MoveSelection(i32),
     ActivateSelected,
     FocusSearch,
+    HoverRow { index: usize, entered: bool },
     Scrolled { offset: f32, viewport_height: f32 },
     HistoryLoaded(Vec<HistoryEntry>),
     ConfigLoaded(crate::storage::Config),
@@ -197,12 +203,14 @@ impl cosmic::Application for AppModel {
 
     fn view(&self) -> Element<'_, Self::Message> {
         let suggested = self.core.applet.suggested_size(false);
-        let icon_name = if self.private_mode {
-            "security-high-symbolic"
-        } else {
-            "edit-paste-symbolic"
-        };
-        let icon = widget::icon::from_name(icon_name).size(suggested.1.saturating_sub(4));
+        let icon = custom_icon(
+            if self.private_mode {
+                ICON_PRIVATE
+            } else {
+                ICON_CLIPBOARD
+            },
+            suggested.1.saturating_sub(4),
+        );
 
         let content: Element<'_, Message> = match self.panel_display {
             PanelDisplay::IconOnly => icon.into(),
@@ -214,9 +222,9 @@ impl cosmic::Application for AppModel {
                 };
                 widget::row::with_children(vec![
                     icon.into(),
-                    widget::text::caption(preview).size(12).into(),
+                    widget::text::caption(preview).size(13).into(),
                 ])
-                .spacing(6)
+                .spacing(7)
                 .align_y(Alignment::Center)
                 .into()
             }
@@ -239,26 +247,30 @@ impl cosmic::Application for AppModel {
 
         let filtered_entries = self.filtered_entries();
 
-        let search = widget::text_input::text_input("Type here to search...", &self.search)
+        let search = widget::text_input::text_input("Search clipboard", &self.search)
             .id(cosmic::iced::core::id::Id::new(SEARCH_INPUT_ID))
             .on_input(Message::SearchChanged)
-            .padding([12, 16])
+            .padding([7, 2])
             .size(14)
             .width(Length::Fill)
-            .style(theme::TextInput::Search);
+            .style(theme::TextInput::Inline);
 
         let search_bar = widget::container(
             widget::row::with_children(vec![
-                widget::icon::from_name("system-search-symbolic").size(18).into(),
+                custom_icon(ICON_SEARCH, 17).into(),
                 search.into(),
             ])
-            .spacing(12)
+            .spacing(9)
             .align_y(Alignment::Center),
         )
         .width(Length::Fill)
-        .height(Length::Fixed(SPACING_SEARCH))
-        .padding([0, 20])
+        .height(Length::Fixed(HEIGHT_SEARCH))
+        .padding([0, 12])
         .style(search_shell_style);
+
+        let search_section = widget::container(search_bar)
+            .width(Length::Fill)
+            .padding([14, 14, 4, 14]);
 
         let mut list_children: Vec<Element<'_, Message>> = Vec::new();
         if filtered_entries.is_empty() {
@@ -272,7 +284,7 @@ impl cosmic::Application for AppModel {
 
             for (index, entry) in &filtered_entries {
                 if has_pinned && entry.pinned && !added_pinned {
-                    list_children.push(section_header("    PINNED"));
+                    list_children.push(section_header("Pinned"));
                     added_pinned = true;
                 }
                 if has_normal && !entry.pinned && !added_normal {
@@ -287,7 +299,7 @@ impl cosmic::Application for AppModel {
                         .style(divider_style);
                         list_children.push(div.into());
                     }
-                    list_children.push(section_header("    RECENT"));
+                    list_children.push(section_header("Recent"));
                     added_normal = true;
                 }
                 list_children.push(self.history_row(entry, *index));
@@ -295,7 +307,7 @@ impl cosmic::Application for AppModel {
         }
 
         let scrollable = widget::scrollable(
-            widget::column::with_children(list_children).spacing(SPACING_CARDS),
+            widget::column::with_children(list_children).spacing(0),
         )
         .id(cosmic::iced::core::id::Id::new(SCROLL_ID))
         .on_scroll(|viewport| Message::Scrolled {
@@ -306,10 +318,14 @@ impl cosmic::Application for AppModel {
         .width(Length::Fill)
         .class(theme::style::iced::Scrollable::Minimal);
 
+        let scroll_area = widget::container(scrollable)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding([0, 7, 8, 7]);
+
         let content = widget::column::with_children(vec![
-            search_bar.into(),
-            widget::Space::new().height(Length::Fixed(SPACING_OUTER)).into(),
-            scrollable.into(),
+            search_section.into(),
+            scroll_area.into(),
             self.footer(filtered_entries.len()),
         ])
         .spacing(0);
@@ -318,7 +334,7 @@ impl cosmic::Application for AppModel {
             .applet
             .popup_container(
                 widget::container(content)
-                    .padding(SPACING_OUTER)
+                    .padding(0)
                     .width(Length::Fill)
                     .height(Length::Fixed(POPUP_HEIGHT))
                     .style(popup_style),
@@ -351,6 +367,7 @@ impl cosmic::Application for AppModel {
                 self.popup.replace(new_id);
                 self.search.clear();
                 self.selected = None;
+                self.hovered_row = None;
 
                 let Some(main_window_id) = self.core.main_window_id() else {
                     tracing::error!("no main window id; cannot open popup");
@@ -361,7 +378,7 @@ impl cosmic::Application for AppModel {
                 let mut settings = self.core.applet.get_popup_settings(
                     main_window_id,
                     new_id,
-                    Some((POPUP_WIDTH_MAX as u32, POPUP_HEIGHT as u32)),
+                    Some((POPUP_WIDTH as u32, POPUP_HEIGHT as u32)),
                     None,
                     None,
                 );
@@ -382,6 +399,7 @@ impl cosmic::Application for AppModel {
                     self.popup = None;
                     self.confirm_clear = false;
                     self.settings_open = false;
+                    self.hovered_row = None;
                 }
             }
             Message::ClipChanged(data) => {
@@ -493,6 +511,7 @@ impl cosmic::Application for AppModel {
             }
             Message::DeleteEntry(i) => {
                 self.selected = None;
+                self.hovered_row = None;
                 let is_pinned = self.history.get(i).is_some_and(|e| e.pinned);
                 if !is_pinned {
                     if let Some(removed) = self.history.remove(i) {
@@ -511,6 +530,7 @@ impl cosmic::Application for AppModel {
                 if self.confirm_clear {
                     self.history.retain(|e| e.pinned);
                     self.selected = None;
+                    self.hovered_row = None;
                     if !self.history.iter().any(|e| e.text == self.current) {
                         self.current.clear();
                     }
@@ -529,6 +549,7 @@ impl cosmic::Application for AppModel {
                 self.search = value;
                 self.confirm_clear = false;
                 self.selected = None;
+                self.hovered_row = None;
             }
             Message::TogglePrivateMode => {
                 self.private_mode = !self.private_mode;
@@ -536,6 +557,7 @@ impl cosmic::Application for AppModel {
             Message::ToggleSettings => {
                 self.settings_open = !self.settings_open;
                 self.confirm_clear = false;
+                self.hovered_row = None;
             }
             Message::SetSendNotifications(on) => {
                 self.send_notifications = on;
@@ -613,6 +635,13 @@ impl cosmic::Application for AppModel {
                     .map(cosmic::Action::App);
                 }
             }
+            Message::HoverRow { index, entered } => {
+                if entered {
+                    self.hovered_row = Some(index);
+                } else if self.hovered_row == Some(index) {
+                    self.hovered_row = None;
+                }
+            }
             Message::Scrolled {
                 offset,
                 viewport_height,
@@ -623,6 +652,7 @@ impl cosmic::Application for AppModel {
             Message::HistoryLoaded(entries) => {
                 self.history = VecDeque::from(entries);
                 self.selected = None;
+                self.hovered_row = None;
                 let needs_save = self.prune_expired();
                 self.current = self
                     .history
@@ -810,81 +840,72 @@ impl AppModel {
             ("No results", "Try a different search term.")
         };
 
-        let icon = widget::icon::from_name("edit-paste-symbolic").size(48);
-        let icon_container = widget::container(icon)
-            .width(72)
-            .height(72)
+        let icon = widget::container(custom_icon(ICON_CLIPBOARD, 36))
             .style(|theme| {
-                let cosmic = theme.cosmic();
-                let base: iced::Color = cosmic.background(theme.transparent).base.into();
-                let divider: iced::Color = cosmic.background(theme.transparent).divider.into();
+                let on: iced::Color = theme.cosmic().background(false).on.into();
                 iced::widget::container::Style {
-                    background: Some(iced::Background::Color(iced::Color { a: 0.08, ..base })),
-                    border: iced::Border {
-                        radius: 20.0.into(),
-                        width: 0.5,
-                        color: divider,
-                    },
+                    text_color: Some(iced::Color { a: 0.38, ..on }),
+                    icon_color: Some(iced::Color { a: 0.38, ..on }),
                     ..Default::default()
                 }
             });
 
         widget::container(
             widget::column::with_children(vec![
-                icon_container.into(),
-                widget::Space::new().height(Length::Fixed(16.0)).into(),
-                widget::text::body(title).size(18).into(),
-                widget::Space::new().height(Length::Fixed(6.0)).into(),
-                widget::text::caption(caption).size(14).into(),
+                icon.into(),
+                widget::Space::new().height(Length::Fixed(14.0)).into(),
+                widget::text::heading(title).size(16).into(),
+                widget::Space::new().height(Length::Fixed(4.0)).into(),
+                widget::text::caption(caption).size(13).into(),
             ])
             .width(Length::Fill)
             .align_x(Alignment::Center),
         )
         .width(Length::Fill)
-        .padding([40, 0])
+        .padding([44, 0])
         .style(popup_text_style)
         .into()
     }
 
     fn footer(&self, result_count: usize) -> Element<'_, Message> {
         let divider = widget::container(
-            widget::Space::new().width(Length::Fill).height(Length::Fixed(1.0)),
+            widget::Space::new()
+                .width(Length::Fill)
+                .height(Length::Fixed(DIVIDER_HEIGHT)),
         )
         .width(Length::Fill)
-        .style(|_| {
-            iced::widget::container::Style {
-                background: Some(iced::Background::Color(iced::Color::from_rgba(1.0, 1.0, 1.0, BORDER_DIVIDER))),
-                ..Default::default()
-            }
-        });
+        .padding([0, SPACING_OUTER as u16])
+        .style(divider_style);
 
-        let info = widget::text::caption(format!("{} items", result_count))
-            .size(13);
+        let info = widget::container(widget::text::caption(format!("{result_count} items")).size(13))
+            .style(|theme| {
+                let on: iced::Color = theme.cosmic().background(false).on.into();
+                iced::widget::container::Style {
+                    text_color: Some(iced::Color { a: 0.72, ..on }),
+                    ..Default::default()
+                }
+            });
 
         let private_toggle = widget::row::with_children(vec![
-            widget::text::body("Private mode").size(14).into(),
+            widget::text::body("Private mode").size(13).into(),
             widget::toggler(self.private_mode)
-                .size(30)
+                .size(28)
                 .on_toggle(|_| Message::TogglePrivateMode)
                 .into(),
         ])
         .spacing(8)
         .align_y(Alignment::Center);
 
-        let trash_icon = if self.confirm_clear {
-            "dialog-warning-symbolic"
-        } else {
-            "user-trash-symbolic"
-        };
-
         let inner = widget::row::with_children(vec![
             info.into(),
             widget::Space::new().width(Length::Fill).into(),
             private_toggle.into(),
-            widget::Space::new().width(Length::Fixed(12.0)).into(),
-            icon_button(trash_icon, false).on_press(Message::ClearHistory).into(),
-            widget::Space::new().width(Length::Fixed(4.0)).into(),
-            icon_button("emblem-system-symbolic", false)
+            widget::Space::new().width(Length::Fixed(6.0)).into(),
+            icon_button(ICON_CLEAR, self.confirm_clear)
+                .on_press(Message::ClearHistory)
+                .into(),
+            widget::Space::new().width(Length::Fixed(2.0)).into(),
+            icon_button(ICON_SETTINGS, false)
                 .on_press(Message::ToggleSettings)
                 .into(),
         ])
@@ -894,24 +915,21 @@ impl AppModel {
             divider.into(),
             widget::container(inner)
                 .width(Length::Fill)
-                .padding([16, 20])
+                .padding([10, SPACING_OUTER as u16])
                 .into(),
         ])
         .into()
     }
 
     fn settings_view(&self) -> Element<'_, Message> {
-        let back = widget::button::custom(
-            widget::row::with_children(vec![
-                widget::icon::from_name("go-previous-symbolic").size(16).into(),
-                widget::text::body("Settings").size(16).into(),
-            ])
-            .spacing(8)
-            .align_y(Alignment::Center),
-        )
-        .padding([8, 12])
-        .class(theme::Button::Text)
-        .on_press(Message::ToggleSettings);
+        let header = widget::row::with_children(vec![
+            icon_button(ICON_BACK, false)
+                .on_press(Message::ToggleSettings)
+                .into(),
+            widget::text::heading("Settings").size(16).into(),
+        ])
+        .spacing(8)
+        .align_y(Alignment::Center);
 
         let preview_on = matches!(self.panel_display, PanelDisplay::IconAndText);
         let panel_toggle = widget::settings::item(
@@ -942,11 +960,22 @@ impl AppModel {
         )
         .padding([0, 12]);
 
+        let divider = widget::container(
+            widget::Space::new()
+                .width(Length::Fill)
+                .height(Length::Fixed(DIVIDER_HEIGHT)),
+        )
+        .width(Length::Fill)
+        .style(divider_style);
+
         let content = widget::column::with_children(vec![
-            back.into(),
-            widget::Space::new().height(Length::Fixed(8.0)).into(),
+            header.into(),
+            widget::Space::new().height(Length::Fixed(14.0)).into(),
             panel_toggle.into(),
             panel_hint.into(),
+            widget::Space::new().height(Length::Fixed(10.0)).into(),
+            divider.into(),
+            widget::Space::new().height(Length::Fixed(10.0)).into(),
             notif_toggle.into(),
             notif_hint.into(),
         ]);
@@ -967,159 +996,112 @@ impl AppModel {
     fn history_row(&self, entry: &HistoryEntry, index: usize) -> Element<'_, Message> {
         let is_active = entry.text == self.current;
         let is_selected = self.selected == Some(index);
+        let is_hovered = self.hovered_row == Some(index);
+        let reveal_actions = is_hovered || is_selected;
 
-        let text_column = widget::column::with_children(vec![
-            widget::text::body(entry_preview(&entry.text))
-                .size(15)
-                .width(Length::Fill)
-                .wrapping(Wrapping::None)
-                .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)))
-                .into(),
-            widget::Space::new().height(Length::Fixed(4.0)).into(),
-            widget::container(
-                widget::row::with_children(vec![
-                    widget::text::caption(entry.kind.label()).size(12).into(),
-                    widget::Space::new().width(Length::Fixed(8.0)).into(),
-                    widget::text::caption(time_ago(entry.copied_at)).size(12).into(),
-                ])
-            )
-            .style(|theme| {
-                let on: iced::Color = theme.cosmic().background(false).on.into();
-                iced::widget::container::Style {
-                    text_color: Some(iced::Color { a: OPACITY_METADATA, ..on }),
-                    ..Default::default()
-                }
-            })
-            .into(),
-        ])
-        .width(Length::Fill)
-        .spacing(2);
-
-        let pin_icon = if entry.pinned {
-            "cpin-filled-symbolic"
-        } else {
-            "cpin-outline-symbolic"
-        };
-
-        let dot = widget::container(
-            widget::Space::new()
-                .width(Length::Fixed(6.0))
-                .height(Length::Fixed(6.0)),
-        )
-        .style(move |theme: &cosmic::Theme| {
-            let accent: iced::Color = theme.cosmic().accent.base.into();
+        let leading = widget::container(custom_icon(
+            if is_active {
+                ICON_CHECK
+            } else {
+                entry.kind.icon()
+            },
+            18,
+        ))
+        .style(move |theme| {
+            let cosmic = theme.cosmic();
+            let on: iced::Color = cosmic.background(false).on.into();
+            let accent: iced::Color = cosmic.accent.base.into();
+            let color = if is_active || is_selected {
+                accent
+            } else {
+                iced::Color { a: 0.8, ..on }
+            };
             iced::widget::container::Style {
-                background: Some(iced::Background::Color(if is_active {
-                    accent
-                } else {
-                    iced::Color::TRANSPARENT
-                })),
-                border: iced::Border {
-                    radius: 3.0.into(),
-                    ..Default::default()
-                },
+                text_color: Some(color),
+                icon_color: Some(color),
                 ..Default::default()
             }
         });
 
-        let mut action_children: Vec<Element<_>> = vec![
-            icon_button(pin_icon, entry.pinned).on_press(Message::TogglePin(index)).into(),
-        ];
-        if !entry.pinned {
-            action_children.push(widget::Space::new().width(Length::Fixed(4.0)).into());
-            action_children.push(icon_button("user-trash-symbolic", false).on_press(Message::DeleteEntry(index)).into());
-        }
-        let actions = widget::row::with_children(action_children)
-            .align_y(Alignment::Center);
-
         let activate = widget::button::custom(
-            widget::row::with_children(vec![dot.into(), text_column.into()])
-                .spacing(10)
-                .align_y(Alignment::Center),
+            widget::row::with_children(vec![
+                leading.into(),
+                widget::text::body(entry_preview(&entry.text))
+                    .size(14)
+                    .width(Length::Fill)
+                    .wrapping(Wrapping::None)
+                    .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)))
+                    .into(),
+            ])
+            .spacing(10)
+            .align_y(Alignment::Center),
         )
-        .padding([12, 16])
+        .padding([0, 9])
+        .height(Length::Fixed(ROW_HEIGHT))
         .width(Length::Fill)
         .class(theme::Button::Custom {
-            active: Box::new(move |focused, theme| {
-                let cosmic = theme.cosmic();
-                let on: iced::Color = cosmic.background(false).on.into();
-                let base: iced::Color = cosmic.background(theme.transparent).base.into();
-                let (r, g, b) = if is_active || focused {
-                    (base.r * CARD_LUM_HOVER, base.g * CARD_LUM_HOVER, base.b * CARD_LUM_HOVER)
-                } else {
-                    (base.r * CARD_LUM_DARKEN, base.g * CARD_LUM_DARKEN, base.b * CARD_LUM_DARKEN)
-                };
-                let alpha = if is_active { OPACITY_CARD_HOVER } else { OPACITY_CARD };
-                widget::button::Style {
-                    background: Some(iced::Background::Color(iced::Color::from_rgba(r, g, b, alpha))),
-                    border_radius: RADIUS_CARD.into(),
-                    shadow_offset: iced::Vector::new(0.0, if focused || is_active { 2.0 } else { 0.0 }),
-                    text_color: Some(on),
-                    icon_color: Some(on),
-                    ..Default::default()
-                }
-            }),
-            disabled: Box::new(move |theme| {
-                let cosmic = theme.cosmic();
-                let on: iced::Color = cosmic.background(false).on.into();
-                let base: iced::Color = cosmic.background(theme.transparent).base.into();
-                widget::button::Style {
-                    background: Some(iced::Background::Color(iced::Color::from_rgba(
-                        base.r * CARD_LUM_DARKEN, base.g * CARD_LUM_DARKEN, base.b * CARD_LUM_DARKEN, OPACITY_CARD,
-                    ))),
-                    border_radius: RADIUS_CARD.into(),
-                    text_color: Some(on),
-                    icon_color: Some(on),
-                    ..Default::default()
-                }
-            }),
-            hovered: Box::new(move |_focused, theme| {
-                let cosmic = theme.cosmic();
-                let on: iced::Color = cosmic.background(false).on.into();
-                let base: iced::Color = cosmic.background(theme.transparent).base.into();
-                widget::button::Style {
-                    background: Some(iced::Background::Color(iced::Color::from_rgba(
-                        base.r * CARD_LUM_HOVER,
-                        base.g * CARD_LUM_HOVER,
-                        base.b * CARD_LUM_HOVER,
-                        OPACITY_CARD_HOVER,
-                    ))),
-                    border_radius: RADIUS_CARD.into(),
-                    shadow_offset: iced::Vector::new(0.0, 2.0),
-                    text_color: Some(on),
-                    icon_color: Some(on),
-                    ..Default::default()
-                }
-            }),
-            pressed: Box::new(move |_focused, theme| {
-                let cosmic = theme.cosmic();
-                let on: iced::Color = cosmic.background(false).on.into();
-                let base: iced::Color = cosmic.background(theme.transparent).base.into();
-                widget::button::Style {
-                    background: Some(iced::Background::Color(iced::Color::from_rgba(
-                        base.r * CARD_LUM_HOVER, base.g * CARD_LUM_HOVER, base.b * CARD_LUM_HOVER, OPACITY_CARD_HOVER + 0.04,
-                    ))),
-                    border_radius: RADIUS_CARD.into(),
-                    text_color: Some(on),
-                    icon_color: Some(on),
-                    ..Default::default()
-                }
-            }),
+            active: Box::new(|focused, theme| row_activate_style(theme, focused)),
+            disabled: Box::new(|theme| row_activate_style(theme, false)),
+            hovered: Box::new(|_focused, theme| row_activate_style(theme, false)),
+            pressed: Box::new(|_focused, theme| row_activate_style(theme, false)),
         })
         .on_press(Message::ActivateEntry(index));
 
-        widget::container(
-            widget::row::with_children(vec![
-                activate.into(),
-                widget::Space::new().width(Length::Fixed(8.0)).into(),
-                actions.into(),
-            ])
-            .align_y(Alignment::Center),
+        let trailing: Element<'_, Message> = if reveal_actions {
+            let mut action_children: Vec<Element<'_, Message>> = vec![
+                icon_button(ICON_PIN, entry.pinned)
+                    .on_press(Message::TogglePin(index))
+                    .into(),
+            ];
+            if !entry.pinned {
+                action_children.push(
+                    icon_button(ICON_CLEAR, false)
+                        .on_press(Message::DeleteEntry(index))
+                        .into(),
+                );
+            }
+            widget::row::with_children(action_children)
+                .spacing(2)
+                .align_y(Alignment::Center)
+                .into()
+        } else {
+            widget::container(widget::text::caption(time_ago(entry.copied_at)).size(12))
+                .padding([0, 10])
+                .style(move |theme| {
+                    let cosmic = theme.cosmic();
+                    let on: iced::Color = cosmic.background(false).on.into();
+                    let accent: iced::Color = cosmic.accent.base.into();
+                    let color = if is_active {
+                        accent
+                    } else {
+                        iced::Color { a: 0.65, ..on }
+                    };
+                    iced::widget::container::Style {
+                        text_color: Some(color),
+                        ..Default::default()
+                    }
+                })
+                .into()
+        };
+
+        let row = widget::container(
+            widget::row::with_children(vec![activate.into(), trailing])
+                .align_y(Alignment::Center),
         )
         .width(Length::Fill)
         .height(Length::Fixed(ROW_HEIGHT))
-        .style(move |theme| card_style(theme, is_selected))
-        .into()
+        .style(move |theme| row_style(theme, is_active, is_selected, is_hovered));
+
+        widget::mouse_area(row)
+            .on_enter(Message::HoverRow {
+                index,
+                entered: true,
+            })
+            .on_exit(Message::HoverRow {
+                index,
+                entered: false,
+            })
+            .into()
     }
 }
 
@@ -1127,124 +1109,146 @@ fn row_offset(entries: &[(usize, bool)], target: usize) -> Option<f32> {
     let has_pinned = entries.iter().any(|(_, pinned)| *pinned);
     let has_normal = entries.iter().any(|(_, pinned)| !*pinned);
     let mut y = 0.0;
-    let mut first = true;
     let mut added_pinned = false;
     let mut added_normal = false;
 
     for (index, pinned) in entries {
         if has_pinned && *pinned && !added_pinned {
-            add_item(&mut y, &mut first, SECTION_HEIGHT);
+            y += SECTION_HEIGHT;
             added_pinned = true;
         }
         if has_normal && !*pinned && !added_normal {
             if added_pinned {
-                add_item(&mut y, &mut first, DIVIDER_HEIGHT);
+                y += DIVIDER_HEIGHT;
             }
-            add_item(&mut y, &mut first, SECTION_HEIGHT);
+            y += SECTION_HEIGHT;
             added_normal = true;
         }
 
-        if !first {
-            y += SPACING_CARDS as f32;
-        }
         if *index == target {
             return Some(y);
         }
         y += ROW_HEIGHT;
-        first = false;
     }
 
     None
 }
 
-fn add_item(y: &mut f32, first: &mut bool, height: f32) {
-    if !*first {
-        *y += SPACING_CARDS as f32;
-    }
-    *y += height;
-    *first = false;
-}
-
 fn popup_limits() -> iced::Limits {
     iced::Limits::NONE
-        .min_width(POPUP_WIDTH_MIN)
-        .max_width(POPUP_WIDTH_MAX)
+        .min_width(POPUP_WIDTH)
+        .max_width(POPUP_WIDTH)
         .min_height(POPUP_HEIGHT)
         .max_height(POPUP_HEIGHT)
 }
 
-fn card_style(theme: &cosmic::Theme, selected: bool) -> iced::widget::container::Style {
-    let cosmic = theme.cosmic();
-    let base: iced::Color = cosmic.background(theme.transparent).base.into();
-    let accent: iced::Color = cosmic.accent.base.into();
+fn custom_icon(bytes: &'static [u8], size: u16) -> widget::icon::Icon {
+    widget::icon::from_svg_bytes(bytes)
+        .symbolic(true)
+        .icon()
+        .size(size)
+}
+
+fn row_style(
+    theme: &cosmic::Theme,
+    active: bool,
+    selected: bool,
+    hovered: bool,
+) -> iced::widget::container::Style {
+    let on: iced::Color = theme.cosmic().background(false).on.into();
+    let dark = theme.theme_type.is_dark();
+    let alpha = if selected {
+        if dark { 0.14 } else { 0.11 }
+    } else if active {
+        if dark { 0.10 } else { 0.08 }
+    } else if hovered {
+        if dark { 0.07 } else { 0.055 }
+    } else {
+        0.0
+    };
+
     iced::widget::container::Style {
-        background: Some(iced::Background::Color(iced::Color::from_rgba(
-            base.r * CARD_LUM_DARKEN,
-            base.g * CARD_LUM_DARKEN,
-            base.b * CARD_LUM_DARKEN,
-            OPACITY_CARD,
-        ))),
+        background: (alpha > 0.0).then_some(iced::Background::Color(iced::Color { a: alpha, ..on })),
+        text_color: Some(on),
+        icon_color: Some(on),
         border: iced::Border {
-            radius: RADIUS_CARD.into(),
-            width: if selected { 1.0 } else { 0.0 },
-            color: if selected {
-                accent
-            } else {
-                iced::Color::TRANSPARENT
-            },
+            radius: RADIUS_ROW.into(),
+            ..Default::default()
         },
         ..Default::default()
     }
 }
 
-fn icon_button<'a>(icon_name: &'static str, pinned: bool) -> widget::Button<'a, Message> {
-    widget::button::custom(widget::icon::from_name(icon_name).size(18))
-        .class(theme::Button::Custom {
-            active: Box::new(move |focused, theme| glass_icon_style(focused, pinned, theme)),
-            disabled: Box::new(move |theme| glass_icon_style(false, pinned, theme)),
-            hovered: Box::new(move |focused, theme| glass_icon_style(focused, pinned, theme)),
-            pressed: Box::new(move |focused, theme| glass_icon_style(focused, pinned, theme)),
-        })
-        .padding([8, 8])
+fn row_activate_style(theme: &cosmic::Theme, focused: bool) -> widget::button::Style {
+    let on: iced::Color = theme.cosmic().background(false).on.into();
+    widget::button::Style {
+        background: focused.then_some(iced::Background::Color(iced::Color {
+            a: if theme.theme_type.is_dark() { 0.07 } else { 0.055 },
+            ..on
+        })),
+        border_radius: RADIUS_ROW.into(),
+        text_color: Some(on),
+        icon_color: Some(on),
+        ..Default::default()
+    }
 }
 
-fn glass_icon_style(focused: bool, pinned: bool, theme: &cosmic::Theme) -> widget::button::Style {
+fn icon_button<'a>(icon_bytes: &'static [u8], active: bool) -> widget::Button<'a, Message> {
+    widget::button::custom(custom_icon(icon_bytes, 18))
+        .class(theme::Button::Custom {
+            active: Box::new(move |focused, theme| {
+                icon_button_style(theme, active, focused, false)
+            }),
+            disabled: Box::new(move |theme| icon_button_style(theme, active, false, false)),
+            hovered: Box::new(move |_focused, theme| {
+                icon_button_style(theme, active, true, false)
+            }),
+            pressed: Box::new(move |_focused, theme| {
+                icon_button_style(theme, active, true, true)
+            }),
+        })
+        .padding([6, 6])
+}
+
+fn icon_button_style(
+    theme: &cosmic::Theme,
+    active: bool,
+    highlighted: bool,
+    pressed: bool,
+) -> widget::button::Style {
     let on: iced::Color = theme.cosmic().background(false).on.into();
     let accent: iced::Color = theme.cosmic().accent.base.into();
-
-    let alpha = if pinned {
+    let alpha = if pressed {
+        0.14
+    } else if highlighted {
         0.08
-    } else if focused {
-        0.06
     } else {
-        0.04
+        0.0
     };
-    let shadow_offset = if focused { 3.0 } else { 1.0 };
 
     widget::button::Style {
-        background: Some(iced::Background::Color(iced::Color::from_rgba(1.0, 1.0, 1.0, alpha))),
+        background: (alpha > 0.0).then_some(iced::Background::Color(iced::Color { a: alpha, ..on })),
         border_radius: RADIUS_BTN.into(),
         border_width: 0.0,
-        shadow_offset: iced::Vector::new(0.0, shadow_offset),
         text_color: Some(on),
-        icon_color: Some(if pinned { accent } else { on }),
+        icon_color: Some(if active { accent } else { on }),
         ..Default::default()
     }
 }
 
 fn section_header(label: &'static str) -> Element<'static, Message> {
     widget::container(
-        widget::text::caption(label)
-            .size(13)
+        widget::text::caption_heading(label)
+            .size(12)
             .width(Length::Fill),
     )
-    .padding([18, 12, 8, 12])
+    .padding([10, 12, 4, 12])
     .width(Length::Fill)
     .height(Length::Fixed(SECTION_HEIGHT))
     .style(|theme| {
         let on: iced::Color = theme.cosmic().background(false).on.into();
         iced::widget::container::Style {
-            text_color: Some(iced::Color { a: OPACITY_SECTION, ..on }),
+            text_color: Some(iced::Color { a: 0.72, ..on }),
             ..Default::default()
         }
     })
@@ -1254,27 +1258,39 @@ fn section_header(label: &'static str) -> Element<'static, Message> {
 fn popup_style(theme: &cosmic::Theme) -> iced::widget::container::Style {
     let cosmic = theme.cosmic();
     let on: iced::Color = cosmic.background(false).on.into();
+    let dark = theme.theme_type.is_dark();
+    let high_contrast = theme.theme_type.is_high_contrast();
 
-    let bg = if theme.transparent {
-        let base: iced::Color = cosmic.background(true).base.into();
-        iced::Background::Color(base)
+    let base: iced::Color = if theme.transparent && !high_contrast {
+        cosmic.background(true).base.into()
     } else {
-        let base: iced::Color = cosmic.background(false).base.into();
-        iced::Background::Color(iced::Color { a: 0.95, ..base })
+        cosmic.background(false).base.into()
     };
+    let bg = iced::Background::Color(if theme.transparent && !high_contrast {
+        iced::Color {
+            a: if dark { 0.67 } else { 0.73 },
+            ..base
+        }
+    } else {
+        iced::Color { a: 1.0, ..base }
+    });
 
     iced::widget::container::Style {
         background: Some(bg),
         text_color: Some(on),
+        icon_color: Some(on),
         border: iced::Border {
             radius: RADIUS_POPUP.into(),
             width: 1.0,
-            color: iced::Color::from_rgba(1.0, 1.0, 1.0, BORDER_GLASS),
+            color: iced::Color {
+                a: if dark { 0.13 } else { 0.11 },
+                ..on
+            },
         },
         shadow: iced::Shadow {
-            color: iced::Color::from_rgba(0.0, 0.0, 0.0, 0.25),
-            offset: iced::Vector::new(0.0, 16.0),
-            blur_radius: 40.0,
+            color: iced::Color::from_rgba(0.0, 0.0, 0.0, if dark { 0.22 } else { 0.15 }),
+            offset: iced::Vector::new(0.0, 5.0),
+            blur_radius: 16.0,
         },
         ..Default::default()
     }
@@ -1284,13 +1300,18 @@ fn popup_text_style(theme: &cosmic::Theme) -> iced::widget::container::Style {
     let on: iced::Color = theme.cosmic().background(false).on.into();
     iced::widget::container::Style {
         text_color: Some(on),
+        icon_color: Some(on),
         ..Default::default()
     }
 }
 
-fn divider_style(_theme: &cosmic::Theme) -> iced::widget::container::Style {
+fn divider_style(theme: &cosmic::Theme) -> iced::widget::container::Style {
+    let on: iced::Color = theme.cosmic().background(false).on.into();
     iced::widget::container::Style {
-        background: Some(iced::Background::Color(iced::Color::from_rgba(1.0, 1.0, 1.0, BORDER_DIVIDER))),
+        background: Some(iced::Background::Color(iced::Color {
+            a: if theme.theme_type.is_dark() { 0.10 } else { 0.08 },
+            ..on
+        })),
         ..Default::default()
     }
 }
@@ -1299,12 +1320,13 @@ fn search_shell_style(theme: &cosmic::Theme) -> iced::widget::container::Style {
     let on: iced::Color = theme.cosmic().background(false).on.into();
 
     iced::widget::container::Style {
-        background: Some(iced::Background::Color(iced::Color::from_rgba(on.r, on.g, on.b, 0.05))),
+        background: Some(iced::Background::Color(iced::Color { a: 0.06, ..on })),
         text_color: Some(on),
+        icon_color: Some(on),
         border: iced::Border {
-            radius: RADIUS_POPUP.into(),
+            radius: RADIUS_SEARCH.into(),
             width: 1.0,
-            color: iced::Color::from_rgba(1.0, 1.0, 1.0, BORDER_GLASS_STRONG),
+            color: iced::Color { a: 0.12, ..on },
         },
         ..Default::default()
     }
@@ -1814,16 +1836,16 @@ mod tests {
     #[test]
     fn row_offset_without_pinned() {
         let layout = [(0, false), (1, false), (2, false)];
-        assert_eq!(row_offset(&layout, 0), Some(58.0));
-        assert_eq!(row_offset(&layout, 1), Some(142.0));
-        assert_eq!(row_offset(&layout, 2), Some(226.0));
+        assert_eq!(row_offset(&layout, 0), Some(34.0));
+        assert_eq!(row_offset(&layout, 1), Some(80.0));
+        assert_eq!(row_offset(&layout, 2), Some(126.0));
     }
 
     #[test]
     fn row_offset_with_pinned_and_recent() {
         let layout = [(0, true), (1, true), (2, false)];
-        assert_eq!(row_offset(&layout, 0), Some(58.0));
-        assert_eq!(row_offset(&layout, 1), Some(142.0));
-        assert_eq!(row_offset(&layout, 2), Some(297.0));
+        assert_eq!(row_offset(&layout, 0), Some(34.0));
+        assert_eq!(row_offset(&layout, 1), Some(80.0));
+        assert_eq!(row_offset(&layout, 2), Some(161.0));
     }
 }
