@@ -11,6 +11,9 @@ Clipboard history for the COSMIC panel. Copy something, click the icon, it's the
 - Click an entry to copy it back
 - Pin entries to keep them forever
 - Private mode — stops recording
+- Show or hide copy notifications
+- Entry-type icons for links, commands/code, files, colors, and emails
+- Frost glass popup and panel styling
 - Unpinned entries vanish after 48 hours
 - Keyboard navigation (see below)
 
@@ -29,9 +32,8 @@ Images and file copies are **not** recorded, but they're left untouched so pasti
 | `Esc` | Clear search, then close the popup |
 | `Super+V` | Open the popup (COSMIC custom shortcut) |
 
-Click the gear in the popup footer to change the panel display mode.
-
-<img src="assets/settings.png" width="360" alt="ClipManager settings">
+Click the gear in the popup footer to change the panel display mode or toggle
+copy notifications.
 
 ### Super+V global shortcut
 
